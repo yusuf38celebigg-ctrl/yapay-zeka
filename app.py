@@ -6,10 +6,8 @@ from google import genai
 import gradio as gr
 import requests
 
-# API anahtarını Render'ın güvenli ortam değişkenlerinden okur
 gemini_client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
 
-# Görsel Stilleri Sözlüğü
 STIL_EKLERI = {
     "📸 Gerçekçi Fotoğraf": (
         ", photorealistic, shot on 35mm lens, natural lighting, 8k resolution,"
@@ -35,19 +33,22 @@ STIL_EKLERI = {
 
 def gorsel_ciz(ingilizce_tarif, genislik=1024, yukseklik=1024, dosya_adi="gorsel.jpg"):
   kodlanmis_metin = urllib.parse.quote(ingilizce_tarif)
+  # Sunucu engeline takılmamak için standart tarayıcı başlığı ve seed ekler
   tam_url = (
       "https://"
       + "image.pollinations.ai"
       + "/prompt/"
       + kodlanmis_metin
-      + f"?width={genislik}&height={yukseklik}&model=flux&nologo=true"
+      + f"?width={genislik}&height={yukseklik}&nologo=true&seed=42"
   )
-  yanit = requests.get(tam_url, timeout=60)
-  if "image" not in yanit.headers.get("Content-Type", ""):
-    return None
+  basliklar = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+  yanit = requests.get(tam_url, headers=basliklar, timeout=60)
+  icerik_turu = yanit.headers.get("Content-Type", "")
+  if "image" not in icerik_turu:
+    return None, f"Sunucu kodu: {yanit.status_code} ({icerik_turu})"
   with open(dosya_adi, "wb") as f:
     f.write(yanit.content)
-  return dosya_adi
+  return dosya_adi, "OK"
 
 async def ses_olustur_async(metin, ses_kodu, dosya_adi):
   iletisim = edge_tts.Communicate(metin, ses_kodu)
@@ -66,7 +67,7 @@ def turkce_seslendir(metin, ses_secimi):
   except Exception as e:
     return None, f"❌ Seslendirme Hatası: {str(e)}"
 
-def tum_platformlar_icin_uret(konu, marka_tarzi, gorsel_stili):
+def tum_platformlar_icin_uret(konu, marka_tarzi, gorsel_stili, boyut_secimi):
   try:
     istek = f"""
         Sen profesyonel bir Türk dijital pazarlama ve sosyal medya ajansı yöneticisisin.
@@ -102,24 +103,30 @@ def tum_platformlar_icin_uret(konu, marka_tarzi, gorsel_stili):
     ceviri = gemini_client.models.generate_content(
         model="gemini-3.5-flash-lite",
         contents=(
-            "Create a high-quality, eye-catching social media visual prompt in"
-            " English (strictly no text or words inside the image) for this"
-            f" topic. Output ONLY the English prompt: {konu}"
+            "Create a concise, vivid English image prompt (max 20 words, no"
+            f" text in image) for: {konu}. Output ONLY the English prompt."
         ),
     )
     stil_eki = STIL_EKLERI.get(gorsel_stili, "")
     ingilizce_tarif = ceviri.text.strip() + stil_eki
 
-    kare_gorsel = gorsel_ciz(ingilizce_tarif, 1024, 1024, "kare_gonderi.jpg")
-    dikey_gorsel = gorsel_ciz(ingilizce_tarif, 768, 1344, "dikey_hikaye.jpg")
+    if "Dikey" in boyut_secimi:
+      gorsel_yol, hata_bilgisi = gorsel_ciz(
+          ingilizce_tarif, 768, 1344, "sosyal_gorsel.jpg"
+      )
+    else:
+      gorsel_yol, hata_bilgisi = gorsel_ciz(
+          ingilizce_tarif, 1024, 1024, "sosyal_gorsel.jpg"
+      )
 
-    durum = f"✅ Tamamlandı! (Seçilen Stil: {gorsel_stili})"
-    if not kare_gorsel or not dikey_gorsel:
-      durum = "⚠️ Metinler hazır! Görsel sunucusu yoğun olduğu için 45 saniye sonra tekrar deneyebilirsiniz."
+    if gorsel_yol:
+      durum = f"✅ Metinler ve görsel hazır! ({gorsel_stili})"
+    else:
+      durum = f"⚠️ Metinler hazır ama görsel sunucusu yanıt vermedi ({hata_bilgisi})."
 
-    return paket_metin, kare_gorsel, dikey_gorsel, durum
+    return paket_metin, gorsel_yol, durum
   except Exception as e:
-    return f"❌ Hata: {str(e)}", None, None, "Hata oluştu"
+    return f"❌ Hata: {str(e)}", None, "Hata oluştu"
 
 def haftalik_plan_uret(sektor, hedef):
   try:
@@ -167,6 +174,11 @@ with gr.Blocks(title="Tüm Sosyal Medya Yönetim Merkezi") as arayuz:
           value="📸 Gerçekçi Fotoğraf",
           label="Görsel Stili Seçin",
       )
+      boyut_input = gr.Radio(
+          ["Kare (1:1 Instagram)", "Dikey (9:16 Reels/Shorts)"],
+          value="Kare (1:1 Instagram)",
+          label="Görsel Boyutu",
+      )
 
     uret_btn = gr.Button("✨ Tüm Platformlar İçin Hazırla", variant="primary")
     durum_bar = gr.Textbox(label="Durum", interactive=False)
@@ -178,13 +190,12 @@ with gr.Blocks(title="Tüm Sosyal Medya Yönetim Merkezi") as arayuz:
             lines=24,
         )
       with gr.Column(scale=1):
-        kare_img = gr.Image(label="Kare Görsel (Instagram / X / Facebook)")
-        dikey_img = gr.Image(label="Dikey Görsel (Reels / TikTok / Shorts / Hikaye)")
+        tek_img = gr.Image(label="Paylaşıma Hazır Görsel")
 
     uret_btn.click(
         tum_platformlar_icin_uret,
-        inputs=[konu_input, tarz_input, stil_input],
-        outputs=[tum_metinler, kare_img, dikey_img, durum_bar],
+        inputs=[konu_input, tarz_input, stil_input, boyut_input],
+        outputs=[tum_metinler, tek_img, durum_bar],
     )
 
   with gr.Tab("🎙️ Otomatik Türkçe Seslendirme (MP3)"):
@@ -230,12 +241,14 @@ with gr.Blocks(title="Tüm Sosyal Medya Yönetim Merkezi") as arayuz:
         outputs=takvim_cikti,
     )
 
-# Şifre Koruması: Render'da SITE_SIFRESI tanımlıysa şifre sorar, yoksa açık kalır
-sifre = os.environ.get("SITE_SIFRESI")
-kullanici_adi = os.environ.get("SITE_KULLANICI", "yusuf")
+sifre = os.environ.get("SITE_SIFRESI", "").strip()
+kullanici_adi = os.environ.get("SITE_KULLANICI", "yusuf").strip()
 
 port = int(os.environ.get("PORT", 10000))
 if sifre:
-  arayuz.launch(server_name="0.0.0.0", server_port=port, auth=(kullanici_adi, sifre))
+  arayuz.launch(
+      server_name="0.0.0.0", server_port=port, auth=(kullanici_adi, sifre)
+  )
 else:
   arayuz.launch(server_name="0.0.0.0", server_port=port)
+
