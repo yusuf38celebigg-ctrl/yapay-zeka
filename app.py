@@ -1,254 +1,282 @@
 import asyncio
 import os
+import textwrap
+import time
 import urllib.parse
 import edge_tts
 from google import genai
 import gradio as gr
+from moviepy.editor import AudioFileClip, CompositeVideoClip, ImageClip, concatenate_videoclips
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
 import requests
 
 gemini_client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
 
 STIL_EKLERI = {
-    "📸 Gerçekçi Fotoğraf": (
-        ", photorealistic, shot on 35mm lens, natural lighting, 8k resolution,"
-        " hyperdetailed"
+    "📸 Ultra Gerçekçi Fotoğraf (8K)": (
+        ", photorealistic, shot on Sony A7R IV, 35mm f/1.4 lens, golden hour"
+        " cinematic lighting, 8k resolution, sharp focus"
     ),
-    "🎨 3D Pixar / Animasyon": (
+    "🎨 3D Pixar / Disney Karakteri": (
         ", 3D render, Pixar and Disney animation style, cute, vibrant colors,"
         " soft studio lighting, Unreal Engine 5"
     ),
-    "🚀 Fütüristik / Cyberpunk": (
-        ", futuristic cyberpunk style, neon lights, dramatic atmosphere, high"
-        " contrast, digital art"
-    ),
-    "🖌️ Minimalist Logo / Afiş Tasarımı": (
-        ", minimalist modern vector graphic design, clean background, flat"
-        " illustration, professional branding, no text"
-    ),
     "🎬 Sinematik Film Sahnesi": (
-        ", cinematic movie still, dramatic lighting, color graded, epic"
-        " composition, IMAX quality"
+        ", cinematic movie still, dramatic moody lighting, anamorphic lens,"
+        " color graded, epic composition, IMAX quality"
+    ),
+    "🦸 Süper Kahraman / Fütüristik": (
+        ", epic superhero concept art, glowing futuristic suit, dramatic"
+        " lighting, high contrast, ultra detailed digital art"
+    ),
+    "🖌️ Lüks Marka / Reklam Afişi": (
+        ", minimalist luxury commercial photography, studio lighting, clean"
+        " aesthetic, professional advertising, no text"
     ),
 }
 
-def gorsel_ciz(ingilizce_tarif, genislik=1024, yukseklik=1024, dosya_adi="gorsel.jpg"):
+def gorsel_ciz(ingilizce_tarif, genislik=768, yukseklik=1344, dosya_adi="gorsel.jpg", seed=42):
   kodlanmis_metin = urllib.parse.quote(ingilizce_tarif)
-  # Sunucu engeline takılmamak için standart tarayıcı başlığı ve seed ekler
   tam_url = (
       "https://"
       + "image.pollinations.ai"
       + "/prompt/"
       + kodlanmis_metin
-      + f"?width={genislik}&height={yukseklik}&nologo=true&seed=42"
+      + f"?width={genislik}&height={yukseklik}&model=flux&enhance=true&nologo=true&seed={seed}"
   )
   basliklar = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
-  yanit = requests.get(tam_url, headers=basliklar, timeout=60)
-  icerik_turu = yanit.headers.get("Content-Type", "")
-  if "image" not in icerik_turu:
-    return None, f"Sunucu kodu: {yanit.status_code} ({icerik_turu})"
+  yanit = requests.get(tam_url, headers=basliklar, timeout=90)
+  if "image" not in yanit.headers.get("Content-Type", ""):
+    return None
   with open(dosya_adi, "wb") as f:
     f.write(yanit.content)
-  return dosya_adi, "OK"
+  return dosya_adi
 
 async def ses_olustur_async(metin, ses_kodu, dosya_adi):
   iletisim = edge_tts.Communicate(metin, ses_kodu)
   await iletisim.save(dosya_adi)
 
-def turkce_seslendir(metin, ses_secimi):
+def font_yukle(boyut=52):
+  olasi_yollar = [
+      "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+      "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+      "arialbd.ttf",
+  ]
+  for yol in olasi_yollar:
+    if os.path.exists(yol):
+      return ImageFont.truetype(yol, boyut)
+  return ImageFont.load_default()
+
+def altyazi_karti_olustur(metin, genislik=768, yukseklik=1344):
+  # CapCut tarzı kalın konturlu, gölgeli şeffaf altyazı katmanı üretir
+  tuval = Image.new("RGBA", (genislik, yukseklik), (0, 0, 0, 0))
+  cizim = ImageDraw.Draw(tuval)
+  font = font_yukle(48)
+
+  satirlar = textwrap.wrap(metin.upper(), width=22)
+  satir_yuksekligi = 62
+  toplam_y = len(satirlar) * satir_yuksekligi
+  baslangic_y = (yukseklik - toplam_y) // 2 + 120
+
+  for i, satir in enumerate(satirlar):
+    kutu = cizim.textbbox((0, 0), satir, font=font)
+    metin_w = kutu[2] - kutu[0]
+    x = (genislik - metin_w) // 2
+    y = baslangic_y + i * satir_yuksekligi
+
+    # Arka plana yarı saydam siyah kutu
+    cizim.rounded_rectangle(
+        [x - 16, y - 8, x + metin_w + 16, y + 52],
+        radius=14,
+        fill=(0, 0, 0, 175),
+    )
+    # Kalın siyah kontur ve parlak sarı/beyaz yazı
+    renk = (255, 225, 40, 255) if i % 2 == 0 else (255, 255, 255, 255)
+    cizim.text(
+        (x, y),
+        satir,
+        font=font,
+        fill=renk,
+        stroke_width=3,
+        stroke_fill=(0, 0, 0, 255),
+    )
+
+  return np.array(tuval)
+
+# ==============================================================================
+# 1. ÖZELLİK: ÇOK SAHNELİ + DİNAMİK ALTYAZILI REELS / SHORTS MOTORU
+# ==============================================================================
+def pro_reels_uret(konu, gorsel_stili, ses_secimi, sahne_sayisi):
   try:
-    if not metin or not metin.strip():
-      return None, "⚠️ Lütfen seslendirilecek metni yazın."
+    if not konu or not konu.strip():
+      return None, "", "⚠️ Lütfen video konusunu yazın."
+
+    # 1. Adım: Konuyu sahne sayısına uygun akıcı cümlelere böler
+    istek = f"""
+        Konu: {konu}
+        Instagram Reels ve YouTube Shorts için tam olarak {sahne_sayisi} kısa cümleden oluşan, çok merak uyandırıcı ve akıcı Türkçe bir seslendirme metni yaz.
+        Kurallar:
+        - Her cümle yeni bir satırda olsun.
+        - Toplamda en fazla 45-50 kelime olsun.
+        - Sadece okunacak cümleleri yaz (numara, emoji veya parantez içi tarif koyma).
+        """
+    senaryo_cevap = gemini_client.models.generate_content(
+        model="gemini-3.5-flash-lite", contents=istek
+    )
+    cumleler = [
+        c.strip() for c in senaryo_cevap.text.strip().split("\n") if c.strip()
+    ]
+    cumleler = cumleler[:sahne_sayisi]
+    tam_metin = " ".join(cumleler)
+
+    # 2. Adım: Türkçe seslendirme MP3 dosyasını oluşturur
     ses_kodu = (
         "tr-TR-AhmetNeural" if "Erkek" in ses_secimi else "tr-TR-EmelNeural"
     )
-    dosya_adi = "reels_seslendirme.mp3"
-    asyncio.run(ses_olustur_async(metin.strip(), ses_kodu, dosya_adi))
-    return dosya_adi, "✅ Ses dosyası hazır! Dinleyebilir veya indirebilirsiniz."
-  except Exception as e:
-    return None, f"❌ Seslendirme Hatası: {str(e)}"
+    ses_yolu = "pro_reels_ses.mp3"
+    asyncio.run(ses_olustur_async(tam_metin, ses_kodu, ses_yolu))
 
-def tum_platformlar_icin_uret(konu, marka_tarzi, gorsel_stili, boyut_secimi):
-  try:
-    istek = f"""
-        Sen profesyonel bir Türk dijital pazarlama ve sosyal medya ajansı yöneticisisin.
-        Konu / Ürün / Fikir: {konu}
-        Hesap Tarzı / Tonu: {marka_tarzi}
+    ses_klip = AudioFileClip(ses_yolu)
+    toplam_sure = ses_klip.duration + 0.4
+    sahne_suresi = toplam_sure / len(cumleler)
 
-        Lütfen aşağıdaki 5 bölüm için eksiksiz, kopyalayıp yapıştırmaya hazır içerikler üret:
+    # 3. Adım: Her cümle için ayrı bir sahne görseli çizer ve altyazıyla birleştirir
+    video_parcalari = []
+    stil_eki = STIL_EKLERI.get(gorsel_stili, "")
 
-        === 📸 INSTAGRAM GÖNDERİ ===
-        - Dikkat çekici ilk cümle (Hook)
-        - Emoji'li açıklama metni
-        - 15 adet yüksek etkileşimli hashtag
+    for idx, cumle in enumerate(cumleler):
+      sahne_prompt = gemini_client.models.generate_content(
+          model="gemini-3.5-flash-lite",
+          contents=(
+              "Write a vivid English visual scene prompt (max 18 words, no"
+              f" text in image) illustrating this sentence: {cumle}. Output"
+              " ONLY the English prompt."
+          ),
+      )
+      ing_tarif = sahne_prompt.text.strip() + stil_eki
+      gorsel_dosya = f"sahne_{idx}.jpg"
+      cizilen = gorsel_ciz(ing_tarif, 768, 1344, gorsel_dosya, seed=100 + idx)
 
-        === 🎬 TIKTOK / REELS / SHORTS VİDEO SENARYOSU ===
-        - İlk 3 saniye kancası
-        - 15-30 saniyelik konuşma metni
-        - Çekim önerisi
+      if not cizilen:
+        # Sunucu yoğunluğuna takılırsa bir önceki sahneyi kullanır
+        if idx > 0 and os.path.exists(f"sahne_{idx-1}.jpg"):
+          gorsel_dosya = f"sahne_{idx-1}.jpg"
+        else:
+          ses_klip.close()
+          return (
+              None,
+              tam_metin,
+              "⚠️ Görsel sunucusu şu an yoğun, 45 saniye sonra tekrar deneyin.",
+          )
 
-        === 🐦 X (TWITTER) PAYLAŞIM SERİSİ (FLOOD) ===
-        - 3 Tweet'lik seri ve hashtag'ler
+      # Yakınlaşma efektli arka plan klibi
+      arka_plan = (
+          ImageClip(gorsel_dosya)
+          .set_duration(sahne_suresi)
+          .resize(lambda t: 1 + 0.04 * t)
+      )
 
-        === ▶️ YOUTUBE VİDEO & SHORTS ===
-        - 3 başlık alternatifi, açıklama ve etiketler
+      # Dinamik altyazı katmanı
+      altyazi_resmi = altyazi_karti_olustur(cumle, 768, 1344)
+      altyazi_klip = ImageClip(altyazi_resmi).set_duration(sahne_suresi)
 
-        === 📅 DÜZENLİ PAYLAŞIM TAKVİMİ ÖNERİSİ ===
-        - Haftalık paylaşım planı
-        """
-    metin_cevap = gemini_client.models.generate_content(
-        model="gemini-3.5-flash-lite", contents=istek
+      birlesik_sahne = CompositeVideoClip(
+          [arka_plan, altyazi_klip], size=(768, 1344)
+      )
+      video_parcalari.append(birlesik_sahne)
+      if idx < len(cumleler) - 1:
+        time.sleep(1.5)
+
+    final_video = concatenate_videoclips(video_parcalari, method="compose")
+    final_video = final_video.set_audio(ses_klip)
+
+    cikti_video = "capcut_tarzi_reels.mp4"
+    final_video.write_videofile(
+        cikti_video,
+        fps=24,
+        codec="libx264",
+        audio_codec="aac",
+        verbose=False,
+        logger=None,
     )
-    paket_metin = metin_cevap.text
+
+    ses_klip.close()
+    final_video.close()
+
+    return (
+        cikti_video,
+        tam_metin,
+        (
+            f"✅ {len(cumleler)} sahneli ve dinamik altyazılı videonuz"
+            " (MP4) hazır!"
+        ),
+    )
+  except Exception as e:
+    return None, "", f"❌ Video Hatası: {str(e)}"
+
+# ==============================================================================
+# 2. ÖZELLİK: KENDİ FOTOĞRAFINI YÜKLE & FARKLI STİLE DÖNÜŞTÜR
+# ==============================================================================
+def fotograf_donustur(yuklenen_resim_yolu, hedef_stil, ekstra_istek):
+  try:
+    if not yuklenen_resim_yolu:
+      return None, "", "⚠️ Lütfen önce telefonunuzdan bir fotoğraf yükleyin."
+
+    # Gemini Vision ile yüklenen fotoğrafın detaylı karakter tarifini çıkarır
+    resim_obj = Image.open(yuklenen_resim_yolu)
+    analiz_istek = (
+        "Describe the person or main subject in this photo in rich visual"
+        " detail (hair style, hair color, facial expression, pose, clothing"
+        " style, age group, gender) in English so an AI artist can recreate"
+        " this exact character in a new art style. Output ONLY the English"
+        " character description (max 35 words)."
+    )
+    analiz_cevap = gemini_client.models.generate_content(
+        model="gemini-3.5-flash-lite", contents=[analiz_istek, resim_obj]
+    )
+    karakter_tarifi = analiz_cevap.text.strip()
+
+    ekstra_ing = ""
+    if ekstra_istek and ekstra_istek.strip():
+      cev = gemini_client.models.generate_content(
+          model="gemini-3.5-flash-lite",
+          contents=(
+              "Translate to concise English prompt addition:"
+              f" {ekstra_istek}. Output ONLY English."
+          ),
+      )
+      ekstra_ing = ", " + cev.text.strip()
+
+    stil_eki = STIL_EKLERI.get(hedef_stil, "")
+    tam_prompt = karakter_tarifi + ekstra_ing + stil_eki
+
+    sonuc_yol = gorsel_ciz(
+        tam_prompt, 1024, 1024, "donusturulmus_avatar.jpg", seed=77
+    )
+    if not sonuc_yol:
+      return (
+          None,
+          tam_prompt,
+          "⚠️ Görsel sunucusu yoğun, 45 saniye sonra tekrar deneyin.",
+      )
+
+    return (
+        sonuc_yol,
+        tam_prompt,
+        f"✅ Fotoğrafınız '{hedef_stil}' stiline dönüştürüldü!",
+    )
+  except Exception as e:
+    return None, "", f"❌ Dönüştürme Hatası: {str(e)}"
+
+# ==============================================================================
+# 3. ÖZELLİK: ÜZERİNDE KALIN BAŞLIKLI YOUTUBE KAPAK & POST TASARIMCISI
+# ==============================================================================
+def kapak_tasarla(konu, kapak_yazisi, format_secimi, gorsel_stili):
+  try:
+    if not konu:
+      return None, "⚠️ Lütfen görsel konusunu yazın."
 
     ceviri = gemini_client.models.generate_content(
         model="gemini-3.5-flash-lite",
         contents=(
-            "Create a concise, vivid English image prompt (max 20 words, no"
-            f" text in image) for: {konu}. Output ONLY the English prompt."
-        ),
-    )
-    stil_eki = STIL_EKLERI.get(gorsel_stili, "")
-    ingilizce_tarif = ceviri.text.strip() + stil_eki
-
-    if "Dikey" in boyut_secimi:
-      gorsel_yol, hata_bilgisi = gorsel_ciz(
-          ingilizce_tarif, 768, 1344, "sosyal_gorsel.jpg"
-      )
-    else:
-      gorsel_yol, hata_bilgisi = gorsel_ciz(
-          ingilizce_tarif, 1024, 1024, "sosyal_gorsel.jpg"
-      )
-
-    if gorsel_yol:
-      durum = f"✅ Metinler ve görsel hazır! ({gorsel_stili})"
-    else:
-      durum = f"⚠️ Metinler hazır ama görsel sunucusu yanıt vermedi ({hata_bilgisi})."
-
-    return paket_metin, gorsel_yol, durum
-  except Exception as e:
-    return f"❌ Hata: {str(e)}", None, "Hata oluştu"
-
-def haftalik_plan_uret(sektor, hedef):
-  try:
-    istek = f"""
-        Sektör / Sayfa Konusu: {sektor}
-        Hedef: {hedef}
-
-        Bu sayfa için 7 günlük (Pazartesi'den Pazar'a) düzenli sosyal medya içerik takvimi oluştur.
-        Her gün için şunları madde madde yaz:
-        - Gün ve Saat Önerisi
-        - Platform (Instagram, TikTok, YouTube Shorts, X)
-        - İçerik Formatı (Reels, Carousel, Hikaye, Tweet)
-        - İçerik Konusu ve Kısa Açıklaması
-        """
-    cevap = gemini_client.models.generate_content(
-        model="gemini-3.5-flash-lite", contents=istek
-    )
-    return cevap.text
-  except Exception as e:
-    return f"❌ Hata: {str(e)}"
-
-with gr.Blocks(title="Tüm Sosyal Medya Yönetim Merkezi") as arayuz:
-  gr.Markdown("# 🌐 Kişisel Sosyal Medya & Yapay Zeka Stüdyosu")
-
-  with gr.Tab("🚀 Tek Tıkla Tüm Platformlara İçerik"):
-    with gr.Row():
-      konu_input = gr.Textbox(
-          label="Bugün Ne Paylaşmak İstiyorsun?",
-          placeholder="Örn: Yapay zeka araçlarıyla zamandan tasarruf etmenin yolları",
-      )
-    with gr.Row():
-      tarz_input = gr.Dropdown(
-          [
-              "Samimi ve Eğlenceli",
-              "Profesyonel ve Kurumsal",
-              "Bilgilendirici ve Eğitici",
-              "Satış ve Kampanya Odaklı",
-              "Merak Uyandırıcı / Viral",
-          ],
-          value="Bilgilendirici ve Eğitici",
-          label="Anlatım Tarzı",
-      )
-      stil_input = gr.Dropdown(
-          list(STIL_EKLERI.keys()),
-          value="📸 Gerçekçi Fotoğraf",
-          label="Görsel Stili Seçin",
-      )
-      boyut_input = gr.Radio(
-          ["Kare (1:1 Instagram)", "Dikey (9:16 Reels/Shorts)"],
-          value="Kare (1:1 Instagram)",
-          label="Görsel Boyutu",
-      )
-
-    uret_btn = gr.Button("✨ Tüm Platformlar İçin Hazırla", variant="primary")
-    durum_bar = gr.Textbox(label="Durum", interactive=False)
-
-    with gr.Row():
-      with gr.Column(scale=2):
-        tum_metinler = gr.Textbox(
-            label="Instagram, TikTok, YouTube, X Metinleri & Senaryolar",
-            lines=24,
-        )
-      with gr.Column(scale=1):
-        tek_img = gr.Image(label="Paylaşıma Hazır Görsel")
-
-    uret_btn.click(
-        tum_platformlar_icin_uret,
-        inputs=[konu_input, tarz_input, stil_input, boyut_input],
-        outputs=[tum_metinler, tek_img, durum_bar],
-    )
-
-  with gr.Tab("🎙️ Otomatik Türkçe Seslendirme (MP3)"):
-    gr.Markdown(
-        "### Reels, TikTok veya YouTube Shorts metninizi yapıştırın, yapay zeka"
-        " profesyonel Türkçe seslendirsin."
-    )
-    ses_metin_input = gr.Textbox(
-        label="Seslendirilecek Metin",
-        lines=6,
-        placeholder="Buraya video konuşma metninizi yazın...",
-    )
-    ses_tipi_input = gr.Radio(
-        ["👩 Emel (Doğal Kadın Sesi)", "👨 Ahmet (Tok Erkek Sesi)"],
-        value="👩 Emel (Doğal Kadın Sesi)",
-        label="Seslendirmen Seçin",
-    )
-    ses_btn = gr.Button("🔊 Seslendirmeyi Oluştur (MP3)", variant="primary")
-    ses_durum = gr.Textbox(label="Durum", interactive=False)
-    ses_cikti = gr.Audio(label="Hazır Ses Dosyası (Dinle / İndir)", type="filepath")
-
-    ses_btn.click(
-        turkce_seslendir,
-        inputs=[ses_metin_input, ses_tipi_input],
-        outputs=[ses_cikti, ses_durum],
-    )
-
-  with gr.Tab("📅 7 Günlük Düzenli İçerik Takvimi"):
-    sektor_input = gr.Textbox(
-        label="Sayfanızın Konusu / Sektörü",
-        placeholder="Örn: Teknoloji haberleri, Ev dekorasyonu, Spor ve beslenme...",
-    )
-    hedef_input = gr.Textbox(
-        label="Hedefiniz Nedir?",
-        placeholder="Örn: Takipçi artırmak, ürün satışı yapmak, izlenme yükseltmek",
-    )
-    takvim_btn = gr.Button("📆 Haftalık Plan Oluştur", variant="primary")
-    takvim_cikti = gr.Textbox(label="7 Günlük Düzenli Paylaşım Planı", lines=20)
-
-    takvim_btn.click(
-        haftalik_plan_uret,
-        inputs=[sektor_input, hedef_input],
-        outputs=takvim_cikti,
-    )
-
-sifre = os.environ.get("SITE_SIFRESI", "").strip()
-kullanici_adi = os.environ.get("SITE_KULLANICI", "yusuf").strip()
-
-port = int(os.environ.get("PORT", 10000))
-if sifre:
-  arayuz.launch(
-      server_name="0.0.0.0", server_port=port, auth=(kullanici_adi, sifre)
-  )
-else:
-  arayuz.launch(server_name="0.0.0.0", server_port=port)
-
