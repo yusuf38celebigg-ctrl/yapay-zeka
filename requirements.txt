@@ -2,5 +2,4 @@ google-genai
 gradio
 requests
 edge-tts
-moviepy
 pillow
