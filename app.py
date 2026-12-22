@@ -1,11 +1,37 @@
+import asyncio
 import os
 import urllib.parse
+import edge_tts
 from google import genai
 import gradio as gr
 import requests
 
 # API anahtarını Render'ın güvenli ortam değişkenlerinden okur
 gemini_client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
+
+# Görsel Stilleri Sözlüğü
+STIL_EKLERI = {
+    "📸 Gerçekçi Fotoğraf": (
+        ", photorealistic, shot on 35mm lens, natural lighting, 8k resolution,"
+        " hyperdetailed"
+    ),
+    "🎨 3D Pixar / Animasyon": (
+        ", 3D render, Pixar and Disney animation style, cute, vibrant colors,"
+        " soft studio lighting, Unreal Engine 5"
+    ),
+    "🚀 Fütüristik / Cyberpunk": (
+        ", futuristic cyberpunk style, neon lights, dramatic atmosphere, high"
+        " contrast, digital art"
+    ),
+    "🖌️ Minimalist Logo / Afiş Tasarımı": (
+        ", minimalist modern vector graphic design, clean background, flat"
+        " illustration, professional branding, no text"
+    ),
+    "🎬 Sinematik Film Sahnesi": (
+        ", cinematic movie still, dramatic lighting, color graded, epic"
+        " composition, IMAX quality"
+    ),
+}
 
 def gorsel_ciz(ingilizce_tarif, genislik=1024, yukseklik=1024, dosya_adi="gorsel.jpg"):
   kodlanmis_metin = urllib.parse.quote(ingilizce_tarif)
@@ -23,7 +49,24 @@ def gorsel_ciz(ingilizce_tarif, genislik=1024, yukseklik=1024, dosya_adi="gorsel
     f.write(yanit.content)
   return dosya_adi
 
-def tum_platformlar_icin_uret(konu, marka_tarzi):
+async def ses_olustur_async(metin, ses_kodu, dosya_adi):
+  iletisim = edge_tts.Communicate(metin, ses_kodu)
+  await iletisim.save(dosya_adi)
+
+def turkce_seslendir(metin, ses_secimi):
+  try:
+    if not metin or not metin.strip():
+      return None, "⚠️ Lütfen seslendirilecek metni yazın."
+    ses_kodu = (
+        "tr-TR-AhmetNeural" if "Erkek" in ses_secimi else "tr-TR-EmelNeural"
+    )
+    dosya_adi = "reels_seslendirme.mp3"
+    asyncio.run(ses_olustur_async(metin.strip(), ses_kodu, dosya_adi))
+    return dosya_adi, "✅ Ses dosyası hazır! Dinleyebilir veya indirebilirsiniz."
+  except Exception as e:
+    return None, f"❌ Seslendirme Hatası: {str(e)}"
+
+def tum_platformlar_icin_uret(konu, marka_tarzi, gorsel_stili):
   try:
     istek = f"""
         Sen profesyonel bir Türk dijital pazarlama ve sosyal medya ajansı yöneticisisin.
@@ -59,17 +102,18 @@ def tum_platformlar_icin_uret(konu, marka_tarzi):
     ceviri = gemini_client.models.generate_content(
         model="gemini-3.5-flash-lite",
         contents=(
-            "Create a high-quality, modern, eye-catching social media visual"
-            " prompt in English (no text inside the image) for this topic."
-            f" Output ONLY the English prompt: {konu}"
+            "Create a high-quality, eye-catching social media visual prompt in"
+            " English (strictly no text or words inside the image) for this"
+            f" topic. Output ONLY the English prompt: {konu}"
         ),
     )
-    ingilizce_tarif = ceviri.text.strip()
+    stil_eki = STIL_EKLERI.get(gorsel_stili, "")
+    ingilizce_tarif = ceviri.text.strip() + stil_eki
 
     kare_gorsel = gorsel_ciz(ingilizce_tarif, 1024, 1024, "kare_gonderi.jpg")
     dikey_gorsel = gorsel_ciz(ingilizce_tarif, 768, 1344, "dikey_hikaye.jpg")
 
-    durum = "✅ Tüm platformlar için metinler ve görseller hazırlandı!"
+    durum = f"✅ Tamamlandı! (Seçilen Stil: {gorsel_stili})"
     if not kare_gorsel or not dikey_gorsel:
       durum = "⚠️ Metinler hazır! Görsel sunucusu yoğun olduğu için 45 saniye sonra tekrar deneyebilirsiniz."
 
@@ -98,7 +142,7 @@ def haftalik_plan_uret(sektor, hedef):
     return f"❌ Hata: {str(e)}"
 
 with gr.Blocks(title="Tüm Sosyal Medya Yönetim Merkezi") as arayuz:
-  gr.Markdown("# 🌐 Tüm Sosyal Medya Platformları İçin Yapay Zeka Merkezi")
+  gr.Markdown("# 🌐 Kişisel Sosyal Medya & Yapay Zeka Stüdyosu")
 
   with gr.Tab("🚀 Tek Tıkla Tüm Platformlara İçerik"):
     with gr.Row():
@@ -106,6 +150,7 @@ with gr.Blocks(title="Tüm Sosyal Medya Yönetim Merkezi") as arayuz:
           label="Bugün Ne Paylaşmak İstiyorsun?",
           placeholder="Örn: Yapay zeka araçlarıyla zamandan tasarruf etmenin yolları",
       )
+    with gr.Row():
       tarz_input = gr.Dropdown(
           [
               "Samimi ve Eğlenceli",
@@ -116,6 +161,11 @@ with gr.Blocks(title="Tüm Sosyal Medya Yönetim Merkezi") as arayuz:
           ],
           value="Bilgilendirici ve Eğitici",
           label="Anlatım Tarzı",
+      )
+      stil_input = gr.Dropdown(
+          list(STIL_EKLERI.keys()),
+          value="📸 Gerçekçi Fotoğraf",
+          label="Görsel Stili Seçin",
       )
 
     uret_btn = gr.Button("✨ Tüm Platformlar İçin Hazırla", variant="primary")
@@ -133,8 +183,33 @@ with gr.Blocks(title="Tüm Sosyal Medya Yönetim Merkezi") as arayuz:
 
     uret_btn.click(
         tum_platformlar_icin_uret,
-        inputs=[konu_input, tarz_input],
+        inputs=[konu_input, tarz_input, stil_input],
         outputs=[tum_metinler, kare_img, dikey_img, durum_bar],
+    )
+
+  with gr.Tab("🎙️ Otomatik Türkçe Seslendirme (MP3)"):
+    gr.Markdown(
+        "### Reels, TikTok veya YouTube Shorts metninizi yapıştırın, yapay zeka"
+        " profesyonel Türkçe seslendirsin."
+    )
+    ses_metin_input = gr.Textbox(
+        label="Seslendirilecek Metin",
+        lines=6,
+        placeholder="Buraya video konuşma metninizi yazın...",
+    )
+    ses_tipi_input = gr.Radio(
+        ["👩 Emel (Doğal Kadın Sesi)", "👨 Ahmet (Tok Erkek Sesi)"],
+        value="👩 Emel (Doğal Kadın Sesi)",
+        label="Seslendirmen Seçin",
+    )
+    ses_btn = gr.Button("🔊 Seslendirmeyi Oluştur (MP3)", variant="primary")
+    ses_durum = gr.Textbox(label="Durum", interactive=False)
+    ses_cikti = gr.Audio(label="Hazır Ses Dosyası (Dinle / İndir)", type="filepath")
+
+    ses_btn.click(
+        turkce_seslendir,
+        inputs=[ses_metin_input, ses_tipi_input],
+        outputs=[ses_cikti, ses_durum],
     )
 
   with gr.Tab("📅 7 Günlük Düzenli İçerik Takvimi"):
@@ -155,5 +230,12 @@ with gr.Blocks(title="Tüm Sosyal Medya Yönetim Merkezi") as arayuz:
         outputs=takvim_cikti,
     )
 
+# Şifre Koruması: Render'da SITE_SIFRESI tanımlıysa şifre sorar, yoksa açık kalır
+sifre = os.environ.get("SITE_SIFRESI")
+kullanici_adi = os.environ.get("SITE_KULLANICI", "yusuf")
+
 port = int(os.environ.get("PORT", 10000))
-arayuz.launch(server_name="0.0.0.0", server_port=port)
+if sifre:
+  arayuz.launch(server_name="0.0.0.0", server_port=port, auth=(kullanici_adi, sifre))
+else:
+  arayuz.launch(server_name="0.0.0.0", server_port=port)
