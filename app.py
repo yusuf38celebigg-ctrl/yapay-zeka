@@ -1,6 +1,7 @@
 import asyncio
 import os
 import textwrap
+import time
 import urllib.parse
 import edge_tts
 from google import genai
@@ -27,16 +28,21 @@ def gorsel_ciz(ing_tarif, w=1024, h=1024, dosya="gorsel.jpg", seed=42, ref_url=N
         ref_kod = urllib.parse.quote(ref_url, safe="")
         url = taban + kod + f"?width={w}&height={h + 60}&model=kontext&image={ref_kod}&nologo=true&seed={seed}"
     else:
-        url = taban + kod + f"?width={w}&height={h + 60}&model=flux&enhance=true&nologo=true&seed={seed}"
-    yanit = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=90)
-    if "image" not in yanit.headers.get("Content-Type", ""):
-        return None
-    with open(dosya, "wb") as f:
-        f.write(yanit.content)
-    img = Image.open(dosya)
-    gen, yuk = img.size
-    img.crop((0, 0, gen, max(1, yuk - 60))).save(dosya)
-    return dosya
+        url = taban + kod + f"?width={w}&height={h + 60}&model=flux&nologo=true&seed={seed}"
+    for deneme in range(2):
+        try:
+            yanit = requests.get(url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}, timeout=90)
+            if "image" in yanit.headers.get("Content-Type", ""):
+                with open(dosya, "wb") as f:
+                    f.write(yanit.content)
+                img = Image.open(dosya)
+                gen, yuk = img.size
+                img.crop((0, 0, gen, max(1, yuk - 60))).save(dosya)
+                return dosya
+        except Exception:
+            pass
+        time.sleep(5)
+    return None
 
 async def ses_yap(metin, kod, dosya):
     await edge_tts.Communicate(metin, kod).save(dosya)
@@ -67,10 +73,6 @@ def foto_donustur(resim_yolu, stil, ekstra):
     try:
         if not resim_yolu:
             return None, "⚠️ Lütfen bir fotoğraf yükleyin."
-        yukle_url = "https://" + "uguu.se" + "/upload"
-        with open(resim_yolu, "rb") as f:
-            yukle = requests.post(yukle_url, files={"files[]": f}, timeout=30).json()
-        ref_url = yukle["files"][0]["url"]
         ek = ""
         if ekstra and ekstra.strip():
             c = gemini_client.models.generate_content(
@@ -78,12 +80,31 @@ def foto_donustur(resim_yolu, stil, ekstra):
                 contents=f"Translate to English (max 15 words): {ekstra}. Output ONLY English."
             )
             ek = c.text.strip() + ", "
-        tarif = f"{ek}keep the exact same background, street, lighting and composition from the reference image, vivid vibrant colors, crisp details" + STILLER.get(stil, "")
-        sonuc = gorsel_ciz(tarif, 1024, 1024, "avatar.jpg", 77, ref_url=ref_url)
-        return (sonuc, "✅ Fotoğrafınız birebir korunarak dönüştürüldü!") if sonuc else (None, "⚠️ Görsel sunucusu yoğun, 45 sn sonra tekrar deneyin.")
+        ref_url = None
+        try:
+            cat_url = "https://" + "catbox.moe" + "/user/api.php"
+            with open(resim_yolu, "rb") as f:
+                r = requests.post(cat_url, data={"reqtype": "fileupload"}, files={"fileToUpload": f}, timeout=25)
+            if r.status_code == 200 and r.text.startswith("http"):
+                ref_url = r.text.strip()
+        except Exception:
+            ref_url = None
+
+        if ref_url:
+            tarif = f"{ek}keep the exact same background, street, lighting and composition from the reference image, vivid vibrant colors, crisp details" + STILLER.get(stil, "")
+            sonuc = gorsel_ciz(tarif, 1024, 1024, "avatar.jpg", 77, ref_url=ref_url)
+        else:
+            img = Image.open(resim_yolu)
+            analiz = gemini_client.models.generate_content(
+                model="gemini-3.5-flash-lite",
+                contents=["Describe this scene, perspective, lighting and details in English (max 40 words) so it can be recreated identically. Output ONLY English.", img]
+            )
+            tarif = ek + analiz.text.strip() + STILLER.get(stil, "")
+            sonuc = gorsel_ciz(tarif, 1024, 1024, "avatar.jpg", 77)
+
+        return (sonuc, "✅ Fotoğrafınız dönüştürüldü!") if sonuc else (None, "⚠️ Görsel sunucusu yoğun, 45 sn sonra tekrar deneyin.")
     except Exception as e:
         return None, f"❌ Hata: {str(e)}"
-
 def kapak_yap(konu, baslik, boyut, stil):
     try:
         if not konu:
@@ -112,6 +133,7 @@ def kapak_yap(konu, baslik, boyut, stil):
         return "kapak.jpg", "✅ Kapak / Gönderi tasarımınız hazır!"
     except Exception as e:
         return None, f"❌ Hata: {str(e)}"
+
 def ses_uret(metin, ses, muzik_dosya, muzik_sesi):
     try:
         if not metin or not metin.strip():
@@ -165,17 +187,19 @@ def video_yap(konu, ses_tipi, stil, muzik_dosya, muzik_sesi):
         son_ses = AudioFileClip("video_son_ses.mp3")
 
         sahne_istek = (
-            f"Write 4 distinct, vivid English image prompts for a vertical video about: {konu}. "
-            "Output ONLY 4 lines, one prompt per line, no numbering, no text in images."
+            f"Write 3 distinct, vivid English image prompts for a vertical video about: {konu}. "
+            "Output ONLY 3 lines, one prompt per line, no numbering, no text in images."
         )
         sahne_yanit = gemini_client.models.generate_content(model="gemini-3.5-flash-lite", contents=sahne_istek)
-        satirlar = [s.strip() for s in sahne_yanit.text.strip().split("\n") if s.strip()][:4]
-        while len(satirlar) < 4:
+        satirlar = [s.strip() for s in sahne_yanit.text.strip().split("\n") if s.strip()][:3]
+        while len(satirlar) < 3:
             satirlar.append(satirlar[-1])
 
         klipler = []
-        sahne_sure = toplam_sure / 4.0
+        sahne_sure = toplam_sure / 3.0
         for i, p in enumerate(satirlar):
+            if i > 0:
+                time.sleep(4)
             dosya = f"sahne_{i}.jpg"
             resim = gorsel_ciz(p + STILLER.get(stil, ""), 720, 1280, dosya, seed=100 + i)
             if not resim:
@@ -256,5 +280,3 @@ if sifre:
     arayuz.launch(server_name="0.0.0.0", server_port=port, auth=(kullanici, sifre))
 else:
     arayuz.launch(server_name="0.0.0.0", server_port=port)
-
-   
