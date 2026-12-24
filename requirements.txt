@@ -1,5 +1,8 @@
-google-genai
 gradio
-requests
+google-genai
 edge-tts
 pillow
+requests
+moviepy
+imageio-ffmpeg
+numpy
