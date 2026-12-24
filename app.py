@@ -12,6 +12,18 @@ import requests
 from moviepy import AudioFileClip, CompositeAudioClip, VideoClip, concatenate_audioclips, concatenate_videoclips
 
 gemini_client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
+def gemini_sor(icerik):
+    modeller = ["gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-3.5-flash-lite"]
+    son_hata = None
+    for m in modeller:
+        try:
+            yanit = gemini_client.models.generate_content(model=m, contents=icerik)
+            if yanit and yanit.text:
+                return yanit.text
+        except Exception as e:
+            son_hata = e
+            time.sleep(1)
+    raise son_hata
 
 STILLER = {
     "📸 Ultra Gerçekçi Fotoğraf (8K)": ", photorealistic, 35mm lens, golden hour lighting, 8k resolution, sharp focus",
