@@ -5,8 +5,10 @@ import urllib.parse
 import edge_tts
 from google import genai
 import gradio as gr
+import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 import requests
+from moviepy import AudioFileClip, CompositeAudioClip, VideoClip, concatenate_audioclips, concatenate_videoclips
 
 gemini_client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
 
@@ -18,18 +20,44 @@ STILLER = {
     "🖌️ Lüks Marka / Reklam Afişi": ", minimalist luxury commercial photography, studio lighting, clean aesthetic, no text"
 }
 
-def gorsel_ciz(ing_tarif, w=1024, h=1024, dosya="gorsel.jpg", seed=42):
+def gorsel_ciz(ing_tarif, w=1024, h=1024, dosya="gorsel.jpg", seed=42, ref_url=None):
     kod = urllib.parse.quote(ing_tarif)
-    url = f"https://image.pollinations.ai/prompt/{kod}?width={w}&height={h}&model=flux&enhance=true&nologo=true&seed={seed}"
+    taban = "https://" + "image." + "pollinations.ai" + "/prompt/"
+    if ref_url:
+        ref_kod = urllib.parse.quote(ref_url, safe="")
+        url = taban + kod + f"?width={w}&height={h + 60}&model=kontext&image={ref_kod}&nologo=true&seed={seed}"
+    else:
+        url = taban + kod + f"?width={w}&height={h + 60}&model=flux&enhance=true&nologo=true&seed={seed}"
     yanit = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=90)
     if "image" not in yanit.headers.get("Content-Type", ""):
         return None
     with open(dosya, "wb") as f:
         f.write(yanit.content)
+    img = Image.open(dosya)
+    gen, yuk = img.size
+    img.crop((0, 0, gen, max(1, yuk - 60))).save(dosya)
     return dosya
 
 async def ses_yap(metin, kod, dosya):
     await edge_tts.Communicate(metin, kod).save(dosya)
+
+def muzik_birlestir(konusma_yol, muzik_yol, muzik_seviye, cikti_yol):
+    ses_klip = AudioFileClip(konusma_yol)
+    sure = ses_klip.duration
+    if muzik_yol and os.path.exists(muzik_yol):
+        m_klip = AudioFileClip(muzik_yol)
+        if m_klip.duration < sure:
+            tekrar = int(sure // m_klip.duration) + 1
+            m_klip = concatenate_audioclips([m_klip] * tekrar)
+        m_klip = m_klip.subclipped(0, sure).with_volume_scaled(muzik_seviye / 100.0)
+        son = CompositeAudioClip([ses_klip, m_klip])
+        son.write_audiofile(cikti_yol, fps=44100, logger=None)
+        m_klip.close()
+        son.close()
+    else:
+        ses_klip.write_audiofile(cikti_yol, fps=44100, logger=None)
+    ses_klip.close()
+    return sure
 
 def font_al(boyut=72):
     yol = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
@@ -38,19 +66,21 @@ def font_al(boyut=72):
 def foto_donustur(resim_yolu, stil, ekstra):
     try:
         if not resim_yolu:
-            return None, "⚠️ Lütfen telefonunuzdan bir fotoğraf yükleyin."
-        img = Image.open(resim_yolu)
-        analiz = gemini_client.models.generate_content(
-            model="gemini-3.5-flash-lite",
-            contents=["Describe the person in this photo in detail (hair, face, pose, clothes, age, gender) in English (max 30 words). Output ONLY English.", img]
-        )
+            return None, "⚠️ Lütfen bir fotoğraf yükleyin."
+        yukle_url = "https://" + "uguu.se" + "/upload"
+        with open(resim_yolu, "rb") as f:
+            yukle = requests.post(yukle_url, files={"files[]": f}, timeout=30).json()
+        ref_url = yukle["files"][0]["url"]
         ek = ""
         if ekstra and ekstra.strip():
-            c = gemini_client.models.generate_content(model="gemini-3.5-flash-lite", contents=f"Translate to English (max 10 words): {ekstra}. Output ONLY English.")
-            ek = ", " + c.text.strip()
-        tarif = analiz.text.strip() + ek + STILLER.get(stil, "")
-        sonuc = gorsel_ciz(tarif, 1024, 1024, "avatar.jpg", 77)
-        return (sonuc, "✅ Fotoğrafınız dönüştürüldü!") if sonuc else (None, "⚠️ Görsel sunucusu yoğun, 45 sn sonra tekrar deneyin.")
+            c = gemini_client.models.generate_content(
+                model="gemini-3.5-flash-lite",
+                contents=f"Translate to English (max 15 words): {ekstra}. Output ONLY English."
+            )
+            ek = c.text.strip() + ", "
+        tarif = f"{ek}keep the exact same background, street, lighting and composition from the reference image, vivid vibrant colors, crisp details" + STILLER.get(stil, "")
+        sonuc = gorsel_ciz(tarif, 1024, 1024, "avatar.jpg", 77, ref_url=ref_url)
+        return (sonuc, "✅ Fotoğrafınız birebir korunarak dönüştürüldü!") if sonuc else (None, "⚠️ Görsel sunucusu yoğun, 45 sn sonra tekrar deneyin.")
     except Exception as e:
         return None, f"❌ Hata: {str(e)}"
 
@@ -58,7 +88,10 @@ def kapak_yap(konu, baslik, boyut, stil):
     try:
         if not konu:
             return None, "⚠️ Lütfen görsel konusunu yazın."
-        p = gemini_client.models.generate_content(model="gemini-3.5-flash-lite", contents=f"Dramatic background image prompt in English (no text) for: {konu}. Output ONLY English.")
+        p = gemini_client.models.generate_content(
+            model="gemini-3.5-flash-lite",
+            contents=f"Dramatic background image prompt in English (no text) for: {konu}. Output ONLY English."
+        )
         w, h = (1280, 720) if "YouTube" in boyut else (1080, 1080)
         ham = gorsel_ciz(p.text.strip() + STILLER.get(stil, ""), w, h, "ham.jpg", 99)
         if not ham:
@@ -79,13 +112,13 @@ def kapak_yap(konu, baslik, boyut, stil):
         return "kapak.jpg", "✅ Kapak / Gönderi tasarımınız hazır!"
     except Exception as e:
         return None, f"❌ Hata: {str(e)}"
-
-def ses_uret(metin, ses):
+def ses_uret(metin, ses, muzik_dosya, muzik_sesi):
     try:
         if not metin or not metin.strip():
             return None, "⚠️ Seslendirilecek metni yazın."
         kod = "tr-TR-AhmetNeural" if "Erkek" in ses else "tr-TR-EmelNeural"
-        asyncio.run(ses_yap(metin.strip(), kod, "seslendirme.mp3"))
+        asyncio.run(ses_yap(metin.strip(), kod, "ham_ses.mp3"))
+        muzik_birlestir("ham_ses.mp3", muzik_dosya, muzik_sesi, "seslendirme.mp3")
         return "seslendirme.mp3", "✅ Türkçe seslendirme (MP3) hazır!"
     except Exception as e:
         return None, f"❌ Hata: {str(e)}"
@@ -102,42 +135,115 @@ def metin_uret(konu, tarz):
     except Exception as e:
         return f"❌ Hata: {str(e)}"
 
+def canli_zoom_klip(img_yol, sure, w=720, h=1280):
+    ham = Image.open(img_yol).convert("RGB").resize((int(w * 1.15), int(h * 1.15)), Image.LANCZOS)
+    arr = np.array(ham)
+    hh, ww, _ = arr.shape
+    def kare_yap(t):
+        oran = t / max(sure, 0.1)
+        olcek = 1.0 + 0.12 * oran
+        yeni_w, yeni_h = int(w / olcek * 1.15), int(h / olcek * 1.15)
+        x1 = max(0, (ww - yeni_w) // 2)
+        y1 = max(0, (hh - yeni_h) // 2)
+        kesit = Image.fromarray(arr[y1:y1 + yeni_h, x1:x1 + yeni_w]).resize((w, h), Image.LANCZOS)
+        return np.array(kesit)
+    return VideoClip(kare_yap, duration=sure)
+
+def video_yap(konu, ses_tipi, stil, muzik_dosya, muzik_sesi):
+    try:
+        if not konu or not konu.strip():
+            return None, "⚠️ Lütfen video konusunu yazın."
+        senaryo_istek = (
+            f"Konu: {konu}. Yaklaşık 45-60 saniyelik akıcı, merak uyandıran bir Türkçe Reels/Shorts konuşma metni yaz. "
+            "Sadece seslendirilecek düz metni ver, başlık veya parantez içi açıklama yazma. Maksimum 110 kelime olsun."
+        )
+        metin_yanit = gemini_client.models.generate_content(model="gemini-3.5-flash-lite", contents=senaryo_istek)
+        konusma = metin_yanit.text.strip()
+        kod = "tr-TR-AhmetNeural" if "Erkek" in ses_tipi else "tr-TR-EmelNeural"
+        asyncio.run(ses_yap(konusma, kod, "video_ham_ses.mp3"))
+        toplam_sure = muzik_birlestir("video_ham_ses.mp3", muzik_dosya, muzik_sesi, "video_son_ses.mp3")
+        son_ses = AudioFileClip("video_son_ses.mp3")
+
+        sahne_istek = (
+            f"Write 4 distinct, vivid English image prompts for a vertical video about: {konu}. "
+            "Output ONLY 4 lines, one prompt per line, no numbering, no text in images."
+        )
+        sahne_yanit = gemini_client.models.generate_content(model="gemini-3.5-flash-lite", contents=sahne_istek)
+        satirlar = [s.strip() for s in sahne_yanit.text.strip().split("\n") if s.strip()][:4]
+        while len(satirlar) < 4:
+            satirlar.append(satirlar[-1])
+
+        klipler = []
+        sahne_sure = toplam_sure / 4.0
+        for i, p in enumerate(satirlar):
+            dosya = f"sahne_{i}.jpg"
+            resim = gorsel_ciz(p + STILLER.get(stil, ""), 720, 1280, dosya, seed=100 + i)
+            if not resim:
+                if i > 0 and os.path.exists(f"sahne_{i-1}.jpg"):
+                    resim = f"sahne_{i-1}.jpg"
+                else:
+                    return None, "⚠️ Görsel sunucusu yoğun, 45 sn sonra tekrar deneyin."
+            klipler.append(canli_zoom_klip(resim, sahne_sure, 720, 1280))
+
+        final_video = concatenate_videoclips(klipler, method="compose").with_audio(son_ses)
+        final_video.write_videofile("reels_video.mp4", fps=24, codec="libx264", audio_codec="aac", logger=None)
+        son_ses.close()
+        final_video.close()
+        return "reels_video.mp4", f"✅ {int(toplam_sure)} saniyelik müzikli Reels/Shorts videonuz hazır!"
+    except Exception as e:
+        return None, f"❌ Video Hatası: {str(e)}"
+
 with gr.Blocks(title="Pro Sosyal Medya Stüdyosu") as arayuz:
     gr.Markdown("# 🚀 Pro Sosyal Medya Yapay Zeka Stüdyosu")
-    with gr.Tab("🤳 1. Fotoğraf Dönüştür (Avatar)"):
+    with gr.Tab("🤳 1. Fotoğraf Dönüştür (Birebir)"):
         with gr.Row():
             f_in = gr.Image(label="Fotoğraf Yükle", type="filepath", height=300)
             with gr.Column():
-                f_stil = gr.Dropdown(list(STILLER.keys()), value="🎨 3D Pixar / Disney Karakteri", label="Yeni Stil")
-                f_ek = gr.Textbox(label="Ekstra İstek", placeholder="Örn: Astronot kıyafetiyle veya takım elbiseli")
-                f_btn = gr.Button("✨ Dönüştür", variant="primary")
+                f_stil = gr.Dropdown(list(STILLER.keys()), value="📸 Ultra Gerçekçi Fotoğraf (8K)", label="Yeni Stil")
+                f_ek = gr.Textbox(label="Ne Eklensin / Değişsin?", placeholder="Örn: Kayak yapan çocuklar, güneşli hava")
+                f_btn = gr.Button("✨ Birebir Dönüştür", variant="primary")
                 f_durum = gr.Textbox(label="Durum", interactive=False)
             f_out = gr.Image(label="Sonuç", height=300)
         f_btn.click(foto_donustur, [f_in, f_stil, f_ek], [f_out, f_durum])
 
-    with gr.Tab("🖼️ 2. Kapak & Post Tasarımcısı"):
+    with gr.Tab("🎬 2. 1 Dakikalık Canlı Video (Reels/Shorts)"):
+        with gr.Row():
+            with gr.Column():
+                v_konu = gr.Textbox(label="Video Konusu", placeholder="Örn: Sabah kahvesinin vücuda 5 şaşırtıcı etkisi")
+                v_ses = gr.Radio(["👨 Ahmet (Erkek)", "👩 Emel (Kadın)"], value="👩 Emel (Kadın)", label="Seslendirmen")
+                v_stil = gr.Dropdown(list(STILLER.keys()), value="🎬 Sinematik Film Sahnesi", label="Görsel Tarzı")
+                v_muzik = gr.Audio(label="Arka Plan Müziği Yükle (MP3 - İsteğe Bağlı)", type="filepath")
+                v_ses_duzey = gr.Slider(5, 50, value=15, step=5, label="Fon Müziği Ses Seviyesi (%)")
+                v_btn = gr.Button("🎥 1 Dakikalık Canlı Video Üret", variant="primary")
+                v_durum = gr.Textbox(label="Durum (Üretim 1-2 dk sürebilir)", interactive=False)
+            v_out = gr.Video(label="Hazır Reels / Shorts Videosu")
+        v_btn.click(video_yap, [v_konu, v_ses, v_stil, v_muzik, v_ses_duzey], [v_out, v_durum])
+
+    with gr.Tab("🖼️ 3. Kapak & Post Tasarımcısı"):
         with gr.Row():
             k_konu = gr.Textbox(label="Görsel Konusu", placeholder="Örn: Şaşırmış halde bilgisayara bakan genç")
-            k_baslik = gr.Textbox(label="Büyük Kapak Yazısı", placeholder="Örn: BUNU SAKIN YAPMA!")
+            k_baslik = gr.Textbox(label="Büyük Kapak Yazısı (İsteğe Bağlı)", placeholder="Boş bırakırsanız yazısız üretir")
         with gr.Row():
-            k_boyut = gr.Radio(["YouTube Kapak (16:9)", "Instagram Post (1:1)"], value="YouTube Kapak (16:9)", label="Boyut")
+            k_boyut = gr.Radio(["YouTube Kapak (16:9)", "Instagram Post (1:1)"], value="Instagram Post (1:1)", label="Boyut")
             k_stil = gr.Dropdown(list(STILLER.keys()), value="📸 Ultra Gerçekçi Fotoğraf (8K)", label="Stil")
         k_btn = gr.Button("🎨 Kapağı Oluştur", variant="primary")
         k_durum = gr.Textbox(label="Durum", interactive=False)
         k_out = gr.Image(label="Hazır Kapak")
         k_btn.click(kapak_yap, [k_konu, k_baslik, k_boyut, k_stil], [k_out, k_durum])
 
-    with gr.Tab("🎙️ 3. Türkçe Seslendirme (MP3)"):
+    with gr.Tab("🎙️ 4. Türkçe Seslendirme (MP3)"):
         s_txt = gr.Textbox(label="Seslendirilecek Reels / Shorts Metni", lines=6)
         s_tip = gr.Radio(["👨 Ahmet (Erkek)", "👩 Emel (Kadın)"], value="👨 Ahmet (Erkek)", label="Seslendirmen")
-        s_btn = gr.Button("🔊 MP3 Oluştur", variant="primary")
+        s_muzik = gr.Audio(label="Arka Plan Müziği Yükle (MP3 - İsteğe Bağlı)", type="filepath")
+        s_duzey = gr.Slider(5, 50, value=15, step=5, label="Fon Müziği Ses Seviyesi (%)")
+        s_btn = gr.Button("🔊 Müzikli MP3 Oluştur", variant="primary")
         s_durum = gr.Textbox(label="Durum", interactive=False)
         s_out = gr.Audio(label="Hazır Ses Dosyası", type="filepath")
-        s_btn.click(ses_uret, [s_txt, s_tip], [s_out, s_durum])
+        s_btn.click(ses_uret, [s_txt, s_tip, s_muzik, s_duzey], [s_out, s_durum])
 
-    with gr.Tab("📝 4. Tüm Platformlara Metin"):
+    with gr.Tab("📝 5. Tüm Platformlara Metin"):
         with gr.Row():
-            m_konu = gr.Textbox(label="Konu", placeholder="Örn: Sabah kahvesinin faydaları")
+            m_konu = gr.Textbox(label="Konu", placeholder="Örn: Kış kombinlerinde renk uyumu")
             m_tarz = gr.Dropdown(["Samimi", "Profesyonel", "Bilgilendirici", "Viral"], value="Bilgilendirici", label="Ton")
         m_btn = gr.Button("✨ Metinleri Hazırla", variant="primary")
         m_out = gr.Textbox(label="Hazır Metinler", lines=18)
@@ -150,3 +256,5 @@ if sifre:
     arayuz.launch(server_name="0.0.0.0", server_port=port, auth=(kullanici, sifre))
 else:
     arayuz.launch(server_name="0.0.0.0", server_port=port)
+
+   
