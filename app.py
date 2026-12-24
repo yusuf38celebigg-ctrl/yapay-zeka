@@ -20,7 +20,7 @@ STILLER = {
 
 def gorsel_ciz(ing_tarif, w=1024, h=1024, dosya="gorsel.jpg", seed=42):
     kod = urllib.parse.quote(ing_tarif)
-    url = "https://pollinations.ai" + kod + f"?width={w}&height={h}&model=flux&enhance=true&nologo=true&seed={seed}"
+    url = f"https://image.pollinations.ai/prompt/{kod}?width={w}&height={h}&model=flux&enhance=true&nologo=true&seed={seed}"
     yanit = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=90)
     if "image" not in yanit.headers.get("Content-Type", ""):
         return None
