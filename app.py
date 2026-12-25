@@ -98,28 +98,13 @@ def foto_donustur(resim_yolu, stil, ekstra):
             c = gemini_sor(f"Translate this object or action into clear, vivid English (max 15 words): {ekstra}. Output ONLY English.")
             ek = c.strip()
 
-        ref_url = None
-        try:
-            cat_url = "https://catbox.moe"
-            with open(resim_yolu, "rb") as f:
-                r = requests.post(cat_url, data={"reqtype": "fileupload"}, files={"fileToUpload": f}, timeout=25)
-            if r.status_code == 200 and r.text.startswith("http"):
-                ref_url = r.text.strip()
-        except Exception:
-            pass
+        os.makedirs("yuklenenler", exist_ok=True)
+        dosya_adi = f"ref_{int(time.time())}.jpg"
+        hedef_yol = os.path.join("yuklenenler", dosya_adi)
+        Image.open(resim_yolu).convert("RGB").save(hedef_yol, quality=90)
 
-        if not ref_url:
-            try:
-                yedek_url = "https://0x0.st"
-                with open(resim_yolu, "rb") as f:
-                    r = requests.post(yedek_url, files={"file": f}, headers={"User-Agent": "curl/7.81.0"}, timeout=25)
-                if r.status_code == 200 and r.text.startswith("http"):
-                    ref_url = r.text.strip()
-            except Exception:
-                pass
-
-        if not ref_url:
-            return None, "⚠️ Görsel yükleme sunucusu şu an yanıt vermiyor, 15 saniye sonra tekrar deneyin."
+        sunucu_url = os.environ.get("RENDER_EXTERNAL_URL", "https://onrender.com").rstrip("/")
+        ref_url = f"{sunucu_url}/gradio_api/file={hedef_yol}"
 
         if ek:
             tarif = f"Using the exact input image, preserve the exact same buildings, road, snow, angle, and background without changing the scene, and realistically add {ek} in the foreground" + STILLER.get(stil, "")
@@ -130,6 +115,7 @@ def foto_donustur(resim_yolu, stil, ekstra):
         return (sonuc, "✅ Fotoğrafınız birebir korunarak güncellendi!") if sonuc else (None, "⚠️ Görsel sunucusu yoğun veya API anahtarı eksik, kontrol edip tekrar deneyin.")
     except Exception as e:
         return None, f"❌ Hata: {str(e)}"
+
 
 def kapak_yap(konu, baslik, boyut, stil):
     try:
@@ -295,7 +281,8 @@ sifre = os.environ.get("SITE_SIFRESI", "").strip()
 kullanici = os.environ.get("SITE_KULLANICI", "yusuf").strip()
 port = int(os.environ.get("PORT", 10000))
 if sifre:
-    arayuz.launch(server_name="0.0.0.0", server_port=port, auth=(kullanici, sifre))
+    arayuz.launch(server_name="0.0.0.0", server_port=port, auth=(kullanici, sifre), allowed_paths=["yuklenenler"])
 else:
-    arayuz.launch(server_name="0.0.0.0", server_port=port)
+    arayuz.launch(server_name="0.0.0.0", server_port=port, allowed_paths=["yuklenenler"])
+
 
