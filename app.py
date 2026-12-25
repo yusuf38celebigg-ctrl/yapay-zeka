@@ -122,7 +122,8 @@ def foto_donustur(resim_yolu, stil, ekstra):
         hedef_yol = os.path.join("yuklenenler", dosya_adi)
         Image.open(resim_yolu).convert("RGB").save(hedef_yol, quality=90)
 
-        sunucu_url = os.environ.get"https://" + "yapay-zeka-1-2y8e" + ".onrender.com").rstrip("/")
+        sunucu_url = "https://" + "yapay-zeka-1-2y8e" + ".onrender.com"
+
         ref_url = f"{sunucu_url}/gradio_api/file={hedef_yol}"
 
         if ek:
