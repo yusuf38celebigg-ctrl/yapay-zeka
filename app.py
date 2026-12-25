@@ -38,16 +38,17 @@ def gorsel_ciz(ing_tarif, w=1024, h=1024, dosya="gorsel.jpg", seed=42, ref_url=N
     kod = urllib.parse.quote(ing_tarif)
     p1 = "https://" + "image." + "pollinations.ai" + "/prompt/"
     p2 = "https://" + "api.airforce" + "/v1/imagine2?prompt="
+    h_ek = h + 65
     if ref_url:
         ref_kod = urllib.parse.quote(ref_url, safe="")
         aday_urller = [
-            f"{p1}{kod}?width={w}&height={h}&model=kontext&image={ref_kod}&nologo=true&seed={seed}",
-            f"{p1}{kod}?width={w}&height={h}&model=flux&image={ref_kod}&nologo=true&seed={seed}"
+            f"{p1}{kod}?width={w}&height={h_ek}&model=kontext&image={ref_kod}&nologo=true&enhance=true&seed={seed}",
+            f"{p1}{kod}?width={w}&height={h_ek}&model=flux&image={ref_kod}&nologo=true&enhance=true&seed={seed}"
         ]
     else:
         aday_urller = [
-            f"{p1}{kod}?width={w}&height={h}&model=flux&nologo=true&seed={seed}",
-            f"{p1}{kod}?width={w}&height={h}&model=turbo&nologo=true&seed={seed}",
+            f"{p1}{kod}?width={w}&height={h_ek}&model=flux&nologo=true&enhance=true&seed={seed}",
+            f"{p1}{kod}?width={w}&height={h_ek}&model=turbo&nologo=true&enhance=true&seed={seed}",
             f"{p2}{kod}&model=flux"
         ]
 
@@ -61,6 +62,11 @@ def gorsel_ciz(ing_tarif, w=1024, h=1024, dosya="gorsel.jpg", seed=42, ref_url=N
                 if yanit.status_code == 200 and "image" in yanit.headers.get("Content-Type", ""):
                     with open(dosya, "wb") as f:
                         f.write(yanit.content)
+                    img = Image.open(dosya).convert("RGB")
+                    gen, yuk = img.size
+                    if yuk > 100:
+                        img = img.crop((0, 0, gen, yuk - 65))
+                    img.resize((w, h), Image.LANCZOS).save(dosya, quality=95)
                     return dosya
                 else:
                     son_hata = f"Sunucu yoğun ({yanit.status_code})"
@@ -68,6 +74,7 @@ def gorsel_ciz(ing_tarif, w=1024, h=1024, dosya="gorsel.jpg", seed=42, ref_url=N
                 son_hata = "Bağlantı zaman aşımı"
             time.sleep(2)
     raise Exception(son_hata)
+ 
 
 
     
@@ -104,7 +111,10 @@ def foto_donustur(resim_yolu, stil, ekstra):
             return None, "⚠️ Lütfen bir fotoğraf yükleyin."
         ek = ""
         if ekstra and ekstra.strip():
-            c = gemini_sor(f"Translate this object or action into clear, vivid English (max 15 words): {ekstra}. Output ONLY English.")
+            c = gemini_sor(f"Translate this Turkish scene description into clear English for image generation (Note: 'kayak' means snow skiing, NOT canoeing): {ekstra}. Output ONLY English.")
+
+
+
             ek = c.strip()
 
         os.makedirs("yuklenenler", exist_ok=True)
@@ -112,7 +122,7 @@ def foto_donustur(resim_yolu, stil, ekstra):
         hedef_yol = os.path.join("yuklenenler", dosya_adi)
         Image.open(resim_yolu).convert("RGB").save(hedef_yol, quality=90)
 
-        sunucu_url = os.environ.get("RENDER_EXTERNAL_URL", "https://onrender.com").rstrip("/")
+        sunucu_url = os.environ.get"https://" + "yapay-zeka-1-2y8e" + ".onrender.com").rstrip("/")
         ref_url = f"{sunucu_url}/gradio_api/file={hedef_yol}"
 
         if ek:
