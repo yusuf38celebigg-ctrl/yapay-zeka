@@ -36,37 +36,39 @@ STILLER = {
 
 def gorsel_ciz(ing_tarif, w=1024, h=1024, dosya="gorsel.jpg", seed=42, ref_url=None):
     kod = urllib.parse.quote(ing_tarif)
-    api_key = os.environ.get("POLLINATIONS_API_KEY", "").strip()
-    taban = "https://" + "gen." + "pollinations.ai" + "/image/"
-
+    p1 = "https://" + "image." + "pollinations.ai" + "/prompt/"
+    p2 = "https://" + "api.airforce" + "/v1/imagine2?prompt="
     if ref_url:
         ref_kod = urllib.parse.quote(ref_url, safe="")
-        url = f"{taban}{kod}?width={w}&height={h}&model=kontext&image={ref_kod}&nologo=true&seed={seed}"
+        aday_urller = [
+            f"{p1}{kod}?width={w}&height={h}&model=kontext&image={ref_kod}&nologo=true&seed={seed}",
+            f"{p1}{kod}?width={w}&height={h}&model=flux&image={ref_kod}&nologo=true&seed={seed}"
+        ]
     else:
-        url = f"{taban}{kod}?width={w}&height={h}&model=flux&nologo=true&seed={seed}"
+        aday_urller = [
+            f"{p1}{kod}?width={w}&height={h}&model=flux&nologo=true&seed={seed}",
+            f"{p1}{kod}?width={w}&height={h}&model=turbo&nologo=true&seed={seed}",
+            f"{p2}{kod}&model=flux"
+        ]
 
-    headers = {"User-Agent": "Mozilla/5.0"}
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+    son_hata = "Ücretsiz sunucular şu an yoğun, 15 sn sonra tekrar deneyin."
 
-        son_hata = "Yanıt alınamadı"
-    for deneme in range(2):
-        try:
-            yanit = requests.get(url, headers=headers, timeout=90)
-            if yanit.status_code == 200 and "image" in yanit.headers.get("Content-Type", ""):
-                with open(dosya, "wb") as f:
-                    f.write(yanit.content)
-                return dosya
-            else:
-                son_hata = f"API Kodu {yanit.status_code}: {yanit.text[:150]}"
-        except Exception as e:
-            son_hata = f"Bağlantı: {str(e)}"
-
-
-
-        
-        time.sleep(3)
+    for url in aday_urller:
+        for deneme in range(2):
+            try:
+                yanit = requests.get(url, headers=headers, timeout=60)
+                if yanit.status_code == 200 and "image" in yanit.headers.get("Content-Type", ""):
+                    with open(dosya, "wb") as f:
+                        f.write(yanit.content)
+                    return dosya
+                else:
+                    son_hata = f"Sunucu yoğun ({yanit.status_code})"
+            except Exception:
+                son_hata = "Bağlantı zaman aşımı"
+            time.sleep(2)
     raise Exception(son_hata)
+
 
     
 
