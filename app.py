@@ -38,7 +38,6 @@ def gorsel_ciz(ing_tarif, w=1024, h=1024, dosya="gorsel.jpg", seed=42, ref_url=N
     kod = urllib.parse.quote(ing_tarif)
     api_key = os.environ.get("POLLINATIONS_API_KEY", "").strip()
     taban = "https://pollinations.ai"
-    
     if ref_url:
         ref_kod = urllib.parse.quote(ref_url, safe="")
         url = f"{taban}{kod}?width={w}&height={h}&model=kontext&image={ref_kod}&nologo=true&seed={seed}"
@@ -213,3 +212,4 @@ def video_yap(konu, ses_tipi, stil, muzik_dosya, muzik_sesi):
             satirlar.append(satirlar[-1])
 
         klipler = []
+        sahne_sure = toplam_sure / 3.0
