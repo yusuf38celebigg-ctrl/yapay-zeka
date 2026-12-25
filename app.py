@@ -36,25 +36,31 @@ STILLER = {
 
 def gorsel_ciz(ing_tarif, w=1024, h=1024, dosya="gorsel.jpg", seed=42, ref_url=None):
     kod = urllib.parse.quote(ing_tarif)
-    taban = "https://" + "image." + "pollinations.ai" + "/prompt/"
+    api_key = os.environ.get("POLLINATIONS_API_KEY", "").strip()
+    taban = "https://pollinations.ai"
+    
     if ref_url:
         ref_kod = urllib.parse.quote(ref_url, safe="")
-        url = taban + kod + f"?width={w}&height={h + 60}&model=kontext&image={ref_kod}&nologo=true&seed={seed}"
+        url = f"{taban}{kod}?width={w}&height={h}&model=kontext&image={ref_kod}&nologo=true&seed={seed}"
     else:
-        url = taban + kod + f"?width={w}&height={h + 60}&model=flux&nologo=true&seed={seed}"
+        url = f"{taban}{kod}?width={w}&height={h}&model=flux&nologo=true&seed={seed}"
+
+    headers = {"User-Agent": "Mozilla/5.0"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
     for deneme in range(2):
         try:
-            yanit = requests.get(url, headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}, timeout=90)
-            if "image" in yanit.headers.get("Content-Type", ""):
+            yanit = requests.get(url, headers=headers, timeout=90)
+            if yanit.status_code == 200 and "image" in yanit.headers.get("Content-Type", ""):
                 with open(dosya, "wb") as f:
                     f.write(yanit.content)
-                img = Image.open(dosya)
-                gen, yuk = img.size
-                img.crop((0, 0, gen, max(1, yuk - 60))).save(dosya)
                 return dosya
-        except Exception:
-            pass
-        time.sleep(5)
+            else:
+                print(f"Pollinations Yanıtı ({yanit.status_code}): {yanit.text[:200]}")
+        except Exception as e:
+            print(f"Bağlantı Hatası: {e}")
+        time.sleep(3)
     return None
 
 async def ses_yap(metin, kod, dosya):
@@ -93,7 +99,7 @@ def foto_donustur(resim_yolu, stil, ekstra):
 
         ref_url = None
         try:
-            cat_url = "https://" + "catbox.moe" + "/user/api.php"
+            cat_url = "https://catbox.moe"
             with open(resim_yolu, "rb") as f:
                 r = requests.post(cat_url, data={"reqtype": "fileupload"}, files={"fileToUpload": f}, timeout=25)
             if r.status_code == 200 and r.text.startswith("http"):
@@ -103,7 +109,7 @@ def foto_donustur(resim_yolu, stil, ekstra):
 
         if not ref_url:
             try:
-                yedek_url = "https://" + "0x0.st"
+                yedek_url = "https://0x0.st"
                 with open(resim_yolu, "rb") as f:
                     r = requests.post(yedek_url, files={"file": f}, headers={"User-Agent": "curl/7.81.0"}, timeout=25)
                 if r.status_code == 200 and r.text.startswith("http"):
@@ -120,9 +126,10 @@ def foto_donustur(resim_yolu, stil, ekstra):
             tarif = "Using the exact input image, preserve the exact same buildings, road, snow, angle, and background, only enhance colors, lighting, and sharpness" + STILLER.get(stil, "")
 
         sonuc = gorsel_ciz(tarif, 1024, 1024, "avatar.jpg", 77, ref_url=ref_url)
-        return (sonuc, "✅ Fotoğrafınız birebir korunarak güncellendi!") if sonuc else (None, "⚠️ Görsel sunucusu yoğun, 45 sn sonra tekrar deneyin.")
+        return (sonuc, "✅ Fotoğrafınız birebir korunarak güncellendi!") if sonuc else (None, "⚠️ Görsel sunucusu yoğun veya API anahtarı eksik, kontrol edip tekrar deneyin.")
     except Exception as e:
         return None, f"❌ Hata: {str(e)}"
+
 def kapak_yap(konu, baslik, boyut, stil):
     try:
         if not konu:
@@ -131,7 +138,7 @@ def kapak_yap(konu, baslik, boyut, stil):
         w, h = (1280, 720) if "YouTube" in boyut else (1080, 1080)
         ham = gorsel_ciz(p.strip() + STILLER.get(stil, ""), w, h, "ham.jpg", 99)
         if not ham:
-            return None, "⚠️ Görsel sunucusu yoğun, 45 sn sonra tekrar deneyin."
+            return None, "⚠️ Görsel sunucusu yoğun veya API anahtarı eksik, kontrol edip tekrar deneyin."
         img = Image.open(ham).convert("RGBA").resize((w, h))
         ciz = ImageDraw.Draw(img)
         if baslik and baslik.strip():
@@ -206,87 +213,3 @@ def video_yap(konu, ses_tipi, stil, muzik_dosya, muzik_sesi):
             satirlar.append(satirlar[-1])
 
         klipler = []
-        sahne_sure = toplam_sure / 3.0
-        for i, p in enumerate(satirlar):
-            if i > 0:
-                time.sleep(4)
-            dosya = f"sahne_{i}.jpg"
-            resim = gorsel_ciz(p + STILLER.get(stil, ""), 720, 1280, dosya, seed=100 + i)
-            if not resim:
-                if i > 0 and os.path.exists(f"sahne_{i-1}.jpg"):
-                    resim = f"sahne_{i-1}.jpg"
-                else:
-                    return None, "⚠️ Görsel sunucusu yoğun, 45 sn sonra tekrar deneyin."
-            klipler.append(canli_zoom_klip(resim, sahne_sure, 720, 1280))
-
-        final_video = concatenate_videoclips(klipler, method="compose").with_audio(son_ses)
-        final_video.write_videofile("reels_video.mp4", fps=24, codec="libx264", audio_codec="aac", logger=None)
-        son_ses.close()
-        final_video.close()
-        return "reels_video.mp4", f"✅ {int(toplam_sure)} saniyelik müzikli Reels/Shorts videonuz hazır!"
-    except Exception as e:
-        return None, f"❌ Video Hatası: {str(e)}"
-
-with gr.Blocks(title="Pro Sosyal Medya Stüdyosu") as arayuz:
-    gr.Markdown("# 🚀 Pro Sosyal Medya Yapay Zeka Stüdyosu")
-    with gr.Tab("🤳 1. Fotoğraf Dönüştür (Birebir)"):
-        with gr.Row():
-            f_in = gr.Image(label="Fotoğraf Yükle", type="filepath", height=300)
-            with gr.Column():
-                f_stil = gr.Dropdown(list(STILLER.keys()), value="📸 Ultra Gerçekçi Fotoğraf (8K)", label="Yeni Stil")
-                f_ek = gr.Textbox(label="Ne Eklensin / Değişsin?", placeholder="Örn: Kayak yapan çocuklar, güneşli hava")
-                f_btn = gr.Button("✨ Birebir Dönüştür", variant="primary")
-                f_durum = gr.Textbox(label="Durum", interactive=False)
-            f_out = gr.Image(label="Sonuç", height=300)
-        f_btn.click(foto_donustur, [f_in, f_stil, f_ek], [f_out, f_durum])
-
-    with gr.Tab("🎬 2. 1 Dakikalık Canlı Video (Reels/Shorts)"):
-        with gr.Row():
-            with gr.Column():
-                v_konu = gr.Textbox(label="Video Konusu", placeholder="Örn: Sabah kahvesinin vücuda 5 şaşırtıcı etkisi")
-                v_ses = gr.Radio(["👨 Ahmet (Erkek)", "👩 Emel (Kadın)"], value="👩 Emel (Kadın)", label="Seslendirmen")
-                v_stil = gr.Dropdown(list(STILLER.keys()), value="🎬 Sinematik Film Sahnesi", label="Görsel Tarzı")
-                v_muzik = gr.Audio(label="Arka Plan Müziği Yükle (MP3 - İsteğe Bağlı)", type="filepath")
-                v_ses_duzey = gr.Slider(5, 50, value=15, step=5, label="Fon Müziği Ses Seviyesi (%)")
-                v_btn = gr.Button("🎥 1 Dakikalık Canlı Video Üret", variant="primary")
-                v_durum = gr.Textbox(label="Durum (Üretim 1-2 dk sürebilir)", interactive=False)
-            v_out = gr.Video(label="Hazır Reels / Shorts Videosu")
-        v_btn.click(video_yap, [v_konu, v_ses, v_stil, v_muzik, v_ses_duzey], [v_out, v_durum])
-
-    with gr.Tab("🖼️ 3. Kapak & Post Tasarımcısı"):
-        with gr.Row():
-            k_konu = gr.Textbox(label="Görsel Konusu", placeholder="Örn: Şaşırmış halde bilgisayara bakan genç")
-            k_baslik = gr.Textbox(label="Büyük Kapak Yazısı (İsteğe Bağlı)", placeholder="Boş bırakırsanız yazısız üretir")
-        with gr.Row():
-            k_boyut = gr.Radio(["YouTube Kapak (16:9)", "Instagram Post (1:1)"], value="Instagram Post (1:1)", label="Boyut")
-            k_stil = gr.Dropdown(list(STILLER.keys()), value="📸 Ultra Gerçekçi Fotoğraf (8K)", label="Stil")
-        k_btn = gr.Button("🎨 Kapağı Oluştur", variant="primary")
-        k_durum = gr.Textbox(label="Durum", interactive=False)
-        k_out = gr.Image(label="Hazır Kapak")
-        k_btn.click(kapak_yap, [k_konu, k_baslik, k_boyut, k_stil], [k_out, k_durum])
-
-    with gr.Tab("🎙️ 4. Türkçe Seslendirme (MP3)"):
-        s_txt = gr.Textbox(label="Seslendirilecek Reels / Shorts Metni", lines=6)
-        s_tip = gr.Radio(["👨 Ahmet (Erkek)", "👩 Emel (Kadın)"], value="👨 Ahmet (Erkek)", label="Seslendirmen")
-        s_muzik = gr.Audio(label="Arka Plan Müziği Yükle (MP3 - İsteğe Bağlı)", type="filepath")
-        s_duzey = gr.Slider(5, 50, value=15, step=5, label="Fon Müziği Ses Seviyesi (%)")
-        s_btn = gr.Button("🔊 Müzikli MP3 Oluştur", variant="primary")
-        s_durum = gr.Textbox(label="Durum", interactive=False)
-        s_out = gr.Audio(label="Hazır Ses Dosyası", type="filepath")
-        s_btn.click(ses_uret, [s_txt, s_tip, s_muzik, s_duzey], [s_out, s_durum])
-
-    with gr.Tab("📝 5. Tüm Platformlara Metin"):
-        with gr.Row():
-            m_konu = gr.Textbox(label="Konu", placeholder="Örn: Kış kombinlerinde renk uyumu")
-            m_tarz = gr.Dropdown(["Samimi", "Profesyonel", "Bilgilendirici", "Viral"], value="Bilgilendirici", label="Ton")
-        m_btn = gr.Button("✨ Metinleri Hazırla", variant="primary")
-        m_out = gr.Textbox(label="Hazır Metinler", lines=18)
-        m_btn.click(metin_uret, [m_konu, m_tarz], m_out)
-
-sifre = os.environ.get("SITE_SIFRESI", "").strip()
-kullanici = os.environ.get("SITE_KULLANICI", "yusuf").strip()
-port = int(os.environ.get("PORT", 10000))
-if sifre:
-    arayuz.launch(server_name="0.0.0.0", server_port=port, auth=(kullanici, sifre))
-else:
-    arayuz.launch(server_name="0.0.0.0", server_port=port)
