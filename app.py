@@ -37,7 +37,7 @@ STILLER = {
 def gorsel_ciz(ing_tarif, w=1024, h=1024, dosya="gorsel.jpg", seed=42, ref_url=None):
     kod = urllib.parse.quote(ing_tarif)
     api_key = os.environ.get("POLLINATIONS_API_KEY", "").strip()
-        taban = "https://" + "gen." + "pollinations.ai" + "/image/"
+    taban = "https://" + "gen." + "pollinations.ai" + "/image/"
 
     if ref_url:
         ref_kod = urllib.parse.quote(ref_url, safe="")
