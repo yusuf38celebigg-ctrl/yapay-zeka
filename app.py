@@ -12,6 +12,7 @@ import requests
 from moviepy import AudioFileClip, CompositeAudioClip, VideoClip, concatenate_audioclips, concatenate_videoclips
 
 gemini_client = genai.Client(api_key=os.environ.get("GEMINI_API_KEY"))
+
 def gemini_sor(icerik):
     modeller = ["gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-3.5-flash-lite"]
     son_hata = None
@@ -87,11 +88,9 @@ def foto_donustur(resim_yolu, stil, ekstra):
             return None, "⚠️ Lütfen bir fotoğraf yükleyin."
         ek = ""
         if ekstra and ekstra.strip():
-            c = gemini_client.models.generate_content(
-                model="gemini-3.5-flash-lite",
-                contents=f"Translate to English (max 15 words): {ekstra}. Output ONLY English."
-            )
-            ek = c.text.strip() + ", "
+            c = gemini_sor(f"Translate this object or action into clear, vivid English (max 15 words): {ekstra}. Output ONLY English.")
+            ek = c.strip()
+
         ref_url = None
         try:
             cat_url = "https://" + "catbox.moe" + "/user/api.php"
@@ -100,33 +99,37 @@ def foto_donustur(resim_yolu, stil, ekstra):
             if r.status_code == 200 and r.text.startswith("http"):
                 ref_url = r.text.strip()
         except Exception:
-            ref_url = None
+            pass
 
-        if ref_url:
-            tarif = f"{ek}keep the exact same background, street, lighting and composition from the reference image, vivid vibrant colors, crisp details" + STILLER.get(stil, "")
-            sonuc = gorsel_ciz(tarif, 1024, 1024, "avatar.jpg", 77, ref_url=ref_url)
+        if not ref_url:
+            try:
+                yedek_url = "https://" + "0x0.st"
+                with open(resim_yolu, "rb") as f:
+                    r = requests.post(yedek_url, files={"file": f}, headers={"User-Agent": "curl/7.81.0"}, timeout=25)
+                if r.status_code == 200 and r.text.startswith("http"):
+                    ref_url = r.text.strip()
+            except Exception:
+                pass
+
+        if not ref_url:
+            return None, "⚠️ Görsel yükleme sunucusu şu an yanıt vermiyor, 15 saniye sonra tekrar deneyin."
+
+        if ek:
+            tarif = f"Using the exact input image, preserve the exact same buildings, road, snow, angle, and background without changing the scene, and realistically add {ek} in the foreground" + STILLER.get(stil, "")
         else:
-            img = Image.open(resim_yolu)
-            analiz = gemini_client.models.generate_content(
-                model="gemini-3.5-flash-lite",
-                contents=["Describe this scene, perspective, lighting and details in English (max 40 words) so it can be recreated identically. Output ONLY English.", img]
-            )
-            tarif = ek + analiz.text.strip() + STILLER.get(stil, "")
-            sonuc = gorsel_ciz(tarif, 1024, 1024, "avatar.jpg", 77)
+            tarif = "Using the exact input image, preserve the exact same buildings, road, snow, angle, and background, only enhance colors, lighting, and sharpness" + STILLER.get(stil, "")
 
-        return (sonuc, "✅ Fotoğrafınız dönüştürüldü!") if sonuc else (None, "⚠️ Görsel sunucusu yoğun, 45 sn sonra tekrar deneyin.")
+        sonuc = gorsel_ciz(tarif, 1024, 1024, "avatar.jpg", 77, ref_url=ref_url)
+        return (sonuc, "✅ Fotoğrafınız birebir korunarak güncellendi!") if sonuc else (None, "⚠️ Görsel sunucusu yoğun, 45 sn sonra tekrar deneyin.")
     except Exception as e:
         return None, f"❌ Hata: {str(e)}"
 def kapak_yap(konu, baslik, boyut, stil):
     try:
         if not konu:
             return None, "⚠️ Lütfen görsel konusunu yazın."
-        p = gemini_client.models.generate_content(
-            model="gemini-3.5-flash-lite",
-            contents=f"Dramatic background image prompt in English (no text) for: {konu}. Output ONLY English."
-        )
+        p = gemini_sor(f"Dramatic background image prompt in English (no text) for: {konu}. Output ONLY English.")
         w, h = (1280, 720) if "YouTube" in boyut else (1080, 1080)
-        ham = gorsel_ciz(p.text.strip() + STILLER.get(stil, ""), w, h, "ham.jpg", 99)
+        ham = gorsel_ciz(p.strip() + STILLER.get(stil, ""), w, h, "ham.jpg", 99)
         if not ham:
             return None, "⚠️ Görsel sunucusu yoğun, 45 sn sonra tekrar deneyin."
         img = Image.open(ham).convert("RGBA").resize((w, h))
@@ -161,11 +164,7 @@ def metin_uret(konu, tarz):
     try:
         if not konu:
             return "⚠️ Konu yazın."
-        c = gemini_client.models.generate_content(
-            model="gemini-3.5-flash-lite",
-            contents=f"Konu: {konu}, Ton: {tarz}. Instagram (açıklama + 15 hashtag), TikTok/Shorts senaryosu, X (3 tweet) ve YouTube (3 başlık + açıklama) içeriklerini Türkçe hazırla."
-        )
-        return c.text
+        return gemini_sor(f"Konu: {konu}, Ton: {tarz}. Instagram (açıklama + 15 hashtag), TikTok/Shorts senaryosu, X (3 tweet) ve YouTube (3 başlık + açıklama) içeriklerini Türkçe hazırla.")
     except Exception as e:
         return f"❌ Hata: {str(e)}"
 
@@ -191,8 +190,7 @@ def video_yap(konu, ses_tipi, stil, muzik_dosya, muzik_sesi):
             f"Konu: {konu}. Yaklaşık 45-60 saniyelik akıcı, merak uyandıran bir Türkçe Reels/Shorts konuşma metni yaz. "
             "Sadece seslendirilecek düz metni ver, başlık veya parantez içi açıklama yazma. Maksimum 110 kelime olsun."
         )
-        metin_yanit = gemini_client.models.generate_content(model="gemini-3.5-flash-lite", contents=senaryo_istek)
-        konusma = metin_yanit.text.strip()
+        konusma = gemini_sor(senaryo_istek).strip()
         kod = "tr-TR-AhmetNeural" if "Erkek" in ses_tipi else "tr-TR-EmelNeural"
         asyncio.run(ses_yap(konusma, kod, "video_ham_ses.mp3"))
         toplam_sure = muzik_birlestir("video_ham_ses.mp3", muzik_dosya, muzik_sesi, "video_son_ses.mp3")
@@ -202,8 +200,8 @@ def video_yap(konu, ses_tipi, stil, muzik_dosya, muzik_sesi):
             f"Write 3 distinct, vivid English image prompts for a vertical video about: {konu}. "
             "Output ONLY 3 lines, one prompt per line, no numbering, no text in images."
         )
-        sahne_yanit = gemini_client.models.generate_content(model="gemini-3.5-flash-lite", contents=sahne_istek)
-        satirlar = [s.strip() for s in sahne_yanit.text.strip().split("\n") if s.strip()][:3]
+        sahne_yanit = gemini_sor(sahne_istek)
+        satirlar = [s.strip() for s in sahne_yanit.strip().split("\n") if s.strip()][:3]
         while len(satirlar) < 3:
             satirlar.append(satirlar[-1])
 
