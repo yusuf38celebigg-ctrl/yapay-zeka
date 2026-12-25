@@ -49,6 +49,7 @@ def gorsel_ciz(ing_tarif, w=1024, h=1024, dosya="gorsel.jpg", seed=42, ref_url=N
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
 
+        son_hata = "Yanıt alınamadı"
     for deneme in range(2):
         try:
             yanit = requests.get(url, headers=headers, timeout=90)
@@ -57,11 +58,17 @@ def gorsel_ciz(ing_tarif, w=1024, h=1024, dosya="gorsel.jpg", seed=42, ref_url=N
                     f.write(yanit.content)
                 return dosya
             else:
-                print(f"Pollinations Yanıtı ({yanit.status_code}): {yanit.text[:200]}")
+                son_hata = f"API Kodu {yanit.status_code}: {yanit.text[:150]}"
         except Exception as e:
-            print(f"Bağlantı Hatası: {e}")
+            son_hata = f"Bağlantı: {str(e)}"
+
+
+
+        
         time.sleep(3)
-    return None
+    raise Exception(son_hata)
+
+    
 
 
 async def ses_yap(metin, kod, dosya):
