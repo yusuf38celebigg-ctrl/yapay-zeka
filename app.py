@@ -37,7 +37,7 @@ STILLER = {
 def gorsel_ciz(ing_tarif, w=1024, h=1024, dosya="gorsel.jpg", seed=42, ref_url=None):
     kod = urllib.parse.quote(ing_tarif)
     api_key = os.environ.get("POLLINATIONS_API_KEY", "").strip()
-    taban = "https://pollinations.ai"
+    taban = "https://pollinations.ai"/image/
     if ref_url:
         ref_kod = urllib.parse.quote(ref_url, safe="")
         url = f"{taban}{kod}?width={w}&height={h}&model=kontext&image={ref_kod}&nologo=true&seed={seed}"
@@ -61,6 +61,7 @@ def gorsel_ciz(ing_tarif, w=1024, h=1024, dosya="gorsel.jpg", seed=42, ref_url=N
             print(f"Bağlantı Hatası: {e}")
         time.sleep(3)
     return None
+
 
 async def ses_yap(metin, kod, dosya):
     await edge_tts.Communicate(metin, kod).save(dosya)
